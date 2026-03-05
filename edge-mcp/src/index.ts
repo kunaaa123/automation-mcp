@@ -148,6 +148,32 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         },
       },
     },
+    {
+      name: "navigate_to",
+      description:
+        "เปิด URL ใดก็ได้ใน Microsoft Edge tab ใหม่ เช่น YouTube, Spotify, เว็บไซต์ต่างๆ " +
+        "ถ้า Edge ยังไม่ได้เปิดจะเปิดให้อัตโนมัติ",
+      inputSchema: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "URL ที่ต้องการเปิด เช่น https://youtube.com" },
+        },
+        required: ["url"],
+      },
+    },
+    {
+      name: "search_youtube",
+      description:
+        "ค้นหาและเปิดเพลง/คลิปใน YouTube โดยตรง ใช้สำหรับคำสั่ง 'เปิดเพลง', 'เปิดคลิป', 'เปิดเพลง <ชื่อ>' " +
+        "จะเปิด YouTube search แล้วกดเล่นวิดีโอแรกให้อัตโนมัติ",
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "ชื่อเพลง/ศิลปิน/คลิปที่ต้องการค้นหา เช่น 'รักแรก' หรือ 'BTS Dynamite'" },
+        },
+        required: ["query"],
+      },
+    },
   ],
 }));
 
@@ -230,6 +256,57 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
           const title = await page.title();
           result += `\n\n🌐 เปิด URL: ${url}\n📄 Title: ${title}`;
+        }
+
+        await browser.disconnect();
+        return { content: [{ type: "text", text: result }] };
+      }
+
+      // ── navigate_to ─────────────────────────────────────────────────────────
+      case "navigate_to": {
+        const { url } = (args ?? {}) as { url: string };
+        if (!url) throw new Error("url is required");
+
+        const browser = await connectEdge();
+        const page = await browser.newPage();
+        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+        const title = await page.title();
+        await browser.disconnect();
+
+        return {
+          content: [{
+            type: "text",
+            text: `✅ เปิด URL สำเร็จ\n🌐 URL: ${url}\n📄 Title: ${title}`,
+          }],
+        };
+      }
+
+      // ── search_youtube ───────────────────────────────────────────────────────
+      case "search_youtube": {
+        const { query } = (args ?? {}) as { query: string };
+        if (!query) throw new Error("query is required");
+
+        const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+        const browser = await connectEdge();
+        const page = await browser.newPage();
+
+        // เปิด YouTube search
+        await page.goto(searchUrl, { waitUntil: "networkidle2", timeout: 30000 });
+        await sleep(2000);
+
+        // กดวิดีโอแรกที่ขึ้น
+        const clicked: string | null = await page.evaluate(() => {
+          const links = Array.from(document.querySelectorAll("a#video-title"));
+          const first = links.find((l) => (l as HTMLAnchorElement).href?.includes("/watch")) as HTMLAnchorElement | undefined;
+          if (first) { first.click(); return first.textContent?.trim() || "?"; }
+          return null;
+        });
+
+        let result = `🎵 ค้นหา YouTube: "${query}"\n`;
+        if (clicked) {
+          result += `▶️ เปิดวิดีโอ: ${clicked}`;
+        } else {
+          result += `⚠️ กดวิดีโออัตโนมัติไม่ได้ แต่เปิด search ให้แล้ว: ${searchUrl}`;
         }
 
         await browser.disconnect();
